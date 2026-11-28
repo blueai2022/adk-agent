@@ -39,6 +39,32 @@ func TestNewMedicalAuditAgentWiring(t *testing.T) {
 	}
 }
 
+func TestNewMedicationAuditAgentWiring(t *testing.T) {
+	a, err := newMedicationAuditAgent(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name() != medicationAuditAgentName {
+		t.Errorf("agent name = %q, want %q", a.Name(), medicationAuditAgentName)
+	}
+
+	if _, err := workflow.NewAgentNodeTyped[MedicalAuditInput, MedicationVerdict](a, workflow.NodeConfig{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMedicationAuditFindingsArtifact(t *testing.T) {
+	findings, err := readArtifact(findingsForms, "medication", "audit-findings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"medications"`, `"explained"`, `"treats_trivial_mostly"`} {
+		if !strings.Contains(findings, field) {
+			t.Errorf("medication audit findings missing the %s answer field", field)
+		}
+	}
+}
+
 func TestMedicalAuditFindingsArtifact(t *testing.T) {
 	// readArtifact resolves "medical" against the same *-audit-findings.md glob
 	// the per-factor findings use, so the file must exist under that name.

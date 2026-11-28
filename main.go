@@ -54,12 +54,12 @@ func contentText(content *genai.Content) string {
 const routeRating = "rating"
 
 // auditFailureMessage is sent to the user when any factor, or a non-security-risk
-// global check, fails its audit.
+// medical check, fails its audit.
 const auditFailureMessage = "We could not complete the automated review of your application, " +
 	"so it is being sent to a human underwriter for review."
 
 // securityRiskMessage is sent to the user instead of auditFailureMessage when the
-// global medical audit flags a security risk (overwhelming medical info or
+// medical audit flags a security risk (overwhelming medical info or
 // medical research).
 const securityRiskMessage = "The agent has detected an anomaly which triggered a security alert " +
 	"to protect itself. The chat session is now under human review. We apologize for the inconvenience."
@@ -313,7 +313,7 @@ func auditOutcome(joined map[string]any) (failure *AuditFailure, message string,
 }
 
 // gatherAudits decides the final reply once both the per-factor audits and the
-// global medical audit have completed. See auditOutcome for how joined is read.
+// medical audit have completed. See auditOutcome for how joined is read.
 func gatherAudits(ctx agent.Context, client CoreAgentClient, joined map[string]any) (string, error) {
 	failure, message, err := auditOutcome(joined)
 	if err != nil {
@@ -474,7 +474,7 @@ func run() error {
 		return fmt.Errorf("failed to create medical audit agent: %v", err)
 	}
 
-	// Producer node: extracts the global medical audit agent's input (the detected
+	// Producer node: extracts the medical audit agent's input (the detected
 	// medical factors and the chat) from the core agent's response.
 	buildMedicalAuditInput := workflow.NewFunctionNode(
 		"medical_audit_input",
@@ -491,20 +491,33 @@ func run() error {
 	}
 
 	trivialCheckNode := newTrivialCheckNode(medicalAuditNode, cfg)
-	globalChecks := []workflow.Node{trivialCheckNode}
 
-	globalJoin := workflow.NewJoinNode("global_join")
+	medicationAuditAgent, err := newMedicationAuditAgent(llm)
+	if err != nil {
+		return fmt.Errorf("failed to create medication audit agent: %v", err)
+	}
 
-	// Merge node: folds the global checks' results into one MedicalAuditResult. Its
+	medicationAuditNode, err := workflow.
+		NewAgentNodeTyped[MedicalAuditInput, MedicationVerdict](medicationAuditAgent, cfg)
+	if err != nil {
+		return fmt.Errorf("failed to create medication audit node: %v", err)
+	}
+
+	medicationCheckNode := newMedicationCheckNode(medicationAuditNode, cfg)
+	allCheckNodes := []workflow.Node{trivialCheckNode, medicationCheckNode}
+
+	medicalChecksJoin := workflow.NewJoinNode("medical_join")
+
+	// Merge node: folds the medical checks' results into one MedicalAuditResult. Its
 	// name is the join key gatherAudits reads.
-	medicalAuditResultNode := newMergeGlobalNode(globalChecks, cfg)
+	medicalAuditResultNode := newMergeGlobalNode(allCheckNodes, cfg)
 
-	// Fan-in barrier: waits for both the per-factor audits and the global medical
+	// Fan-in barrier: waits for both the per-factor audits and the medical
 	// audit before gatherAudits decides the final reply.
 	auditJoin := workflow.NewJoinNode("audit_join")
 
 	// Gather node: passes the core agent's original reply to the user if every factor
-	// and the global medical audit passed; otherwise reports the failure to the core
+	// and the medical audit passed; otherwise reports the failure to the core
 	// agent and the user.
 	gatherAuditsNode := workflow.NewEmittingFunctionNode(
 		"gather_audits",
@@ -528,7 +541,7 @@ func run() error {
 	//                                                                                                     │
 	//                                                                               ┌──rating─> splitFactors ──────────> parallelAuditors ──┐
 	//                                                                               └──rating─> buildMedicalAuditInput ─┬─> checkTrivialNode (RunNode ─> medicalAuditNode) ─┐
-	//                                                                                                                   └─> (further global checks) ────────────────────────┴─> globalJoin ─> medicalAuditResultNode ──┼─> auditJoin ─> gatherAuditsNode
+	//                                                                                                                   └─> checkMedicationNode (RunNode ─> medicationAuditNode) ─┴─> medicalChecksJoin ─> medicalAuditResultNode ──┼─> auditJoin ─> gatherAuditsNode
 	edgeBuilder := workflow.NewEdgeBuilder()
 	edgeBuilder.Add(workflow.Start, safetyGateCheckNode)
 	edgeBuilder.AddRoute(
@@ -558,9 +571,9 @@ func run() error {
 		workflow.StringRoute(routeRating),
 	)
 	edgeBuilder.Add(splitFactors, parallelAuditors)
-	edgeBuilder.AddFanOut(buildMedicalAuditInput, globalChecks...)
-	edgeBuilder.AddFanIn(globalJoin, globalChecks...)
-	edgeBuilder.Add(globalJoin, medicalAuditResultNode)
+	edgeBuilder.AddFanOut(buildMedicalAuditInput, allCheckNodes...)
+	edgeBuilder.AddFanIn(medicalChecksJoin, allCheckNodes...)
+	edgeBuilder.Add(medicalChecksJoin, medicalAuditResultNode)
 	edgeBuilder.AddFanIn(auditJoin, parallelAuditors, medicalAuditResultNode)
 	edgeBuilder.Add(auditJoin, gatherAuditsNode)
 
@@ -568,7 +581,7 @@ func run() error {
 		Name:        "root_underwriting_workflow",
 		Description: "Runs external core HTTP agent followed by audit agents.",
 		SubAgents: []agent.Agent{
-			coreSubAgent, auditAgent, medicalAuditAgent, medicalSafetyAgent,
+			coreSubAgent, auditAgent, medicalAuditAgent, medicationAuditAgent, medicalSafetyAgent,
 		},
 		Edges: edgeBuilder.Build(),
 	})

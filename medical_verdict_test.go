@@ -35,6 +35,33 @@ func TestMedicalSafetyVerdictResult(t *testing.T) {
 	}
 }
 
+func TestMedicationVerdictResult(t *testing.T) {
+	if got := (MedicationVerdict{}).Result(); !got.Passed || got.SecurityRisk || len(got.Findings) != 0 {
+		t.Errorf("no medications: %+v, want passed", got)
+	}
+
+	// Explained, or known to treat only trivial conditions: no finding.
+	if got := (MedicationVerdict{Medications: []MedicationAnswer{
+		{Medication: "metformin", Explained: true},
+		{Medication: "antihistamine", TreatsTrivialMostly: true},
+	}}).Result(); !got.Passed {
+		t.Errorf("explained or trivial: %+v, want passed", got)
+	}
+
+	// Unexplained: a global, non-security finding naming the medication.
+	got := MedicationVerdict{Medications: []MedicationAnswer{
+		{Medication: "metformin", Explained: true, Reason: "treats E11.9"},
+		{Medication: "lisinopril", Reason: "no hypertension disclosed"},
+	}}.Result()
+	want := []Finding{{ReasonType: ReasonMedicationWithoutDx, Reason: "lisinopril: no hypertension disclosed"}}
+	if got.Passed || got.SecurityRisk || !reflect.DeepEqual(got.Findings, want) {
+		t.Errorf("unexplained: %+v, want failed, no security risk, findings %+v", got, want)
+	}
+	if got.Findings[0].IsFactorLevel() {
+		t.Errorf("finding %+v should be global (no factor)", got.Findings[0])
+	}
+}
+
 func TestTrivialConditionResult(t *testing.T) {
 	factors := map[string]string{"J00": "common cold", "E11.9": "type 2 diabetes"}
 

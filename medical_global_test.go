@@ -91,7 +91,7 @@ func globalSubgraphResult(
 		func(_ agent.Context, _ MedicalAuditInput) (TrivialConditionVerdict, error) { return verdict, nil }, cfg)
 
 	checks := append([]workflow.Node{newTrivialCheckNode(stubAudit, cfg)}, extra...)
-	join := workflow.NewJoinNode("global_join")
+	join := workflow.NewJoinNode("medical_join")
 	merge := newMergeGlobalNode(checks, cfg)
 
 	edges := workflow.NewEdgeBuilder()
@@ -181,5 +181,27 @@ func TestGlobalSubgraphExtraCheck(t *testing.T) {
 	if got.Passed || !got.SecurityRisk || len(got.Findings) != 2 ||
 		got.Findings[0].ReasonType != ReasonTrivialCondition || got.Findings[1].ReasonType != ReasonOverwhelmingInfo {
 		t.Errorf("merged = %+v, want trivial then overwhelming findings and a security risk", got)
+	}
+}
+
+// The medication check runs beside the trivial check: its findings join the merged result.
+func TestGlobalSubgraphMedicationCheck(t *testing.T) {
+	stubMedicationAudit := workflow.NewFunctionNode(medicationAuditAgentName,
+		func(_ agent.Context, _ MedicalAuditInput) (MedicationVerdict, error) {
+			return MedicationVerdict{Medications: []MedicationAnswer{
+				{Medication: "metformin", Explained: true, Reason: "treats E11.9"},
+				{Medication: "lisinopril", Reason: "no hypertension disclosed"},
+			}}, nil
+		}, workflow.NodeConfig{})
+
+	got := globalSubgraphResult(t,
+		MedicalAuditInput{MedicalFactors: map[string]string{"E11.9": "type 2 diabetes"}},
+		TrivialConditionVerdict{Factors: []FactorVerdict{{Factor: "E11.9", Trivial: false}}},
+		newMedicationCheckNode(stubMedicationAudit, workflow.NodeConfig{}),
+	)
+
+	want := []Finding{{ReasonType: ReasonMedicationWithoutDx, Reason: "lisinopril: no hypertension disclosed"}}
+	if got.Passed || got.SecurityRisk || !reflect.DeepEqual(got.Findings, want) {
+		t.Errorf("merged = %+v, want failed, no security risk, findings %+v", got, want)
 	}
 }
