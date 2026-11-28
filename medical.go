@@ -39,6 +39,8 @@ const (
 	//
 	// Scope - global medical audit since it's not per-factor
 	// Knowledge help from agent Tool - Browser Search Tool.
+	// TODO: for a future Gemini model, add geminitool.GoogleSearch to the agent's Tools
+	// (Gemini-only); on the OpenAI-compatible model, search would need to be a functiontool.
 	ReasonMedicationWithoutDx ReasonType = "unexplained_medication"
 
 	// Core agent vs. audit agent's overrule for "unmapped signals": core agent has specific

@@ -14,13 +14,21 @@ const (
 
 	// trivialCheckNodeName is the node name and also the results key in mergeGlobalResults.
 	trivialCheckNodeName = "check_trivial"
+
+	// medicationCheckNodeName is the node name and also the results key in mergeGlobalResults.
+	medicationCheckNodeName = "check_medication"
 )
 
-// newTrivialCheckNode builds the trivial condition check: it runs auditNode and
-// derives the MedicalAuditResult from its per-factor verdicts.
-func newTrivialCheckNode(auditNode workflow.Node, cfg workflow.NodeConfig) workflow.Node {
+// newGlobalCheckNode builds a medical audit check: it runs auditNode (an agent node,
+// MedicalAuditInput -> V) and derives the MedicalAuditResult from its verdict.
+func newGlobalCheckNode[V any](
+	name string,
+	auditNode workflow.Node,
+	derive func(verdict V, in MedicalAuditInput) MedicalAuditResult,
+	cfg workflow.NodeConfig,
+) workflow.Node {
 	return workflow.NewDynamicNode( // implicit [MedicalAuditInput, MedicalAuditResult]
-		trivialCheckNodeName,
+		name,
 		func(ctx agent.Context, in MedicalAuditInput, _ func(*session.Event) error) (MedicalAuditResult, error) {
 			// Agent nodes output JSON-like values, not the typed verdict.
 			out, err := workflow.RunNode[any](ctx, auditNode, in)
@@ -28,12 +36,38 @@ func newTrivialCheckNode(auditNode workflow.Node, cfg workflow.NodeConfig) workf
 				return MedicalAuditResult{}, err
 			}
 
-			verdict, err := decodeAny[TrivialConditionVerdict](out)
+			verdict, err := decodeAny[V](out)
 			if err != nil {
-				return MedicalAuditResult{}, fmt.Errorf("decode trivial condition verdict: %w", err)
+				return MedicalAuditResult{}, fmt.Errorf("decode %s verdict: %w", name, err)
 			}
 
-			return trivialConditionResult(verdict.AllFactors(), in.MedicalFactors), nil
+			return derive(verdict, in), nil
+		},
+		cfg,
+	)
+}
+
+// newTrivialCheckNode builds the trivial condition check from the medical audit
+// agent node (MedicalAuditInput -> TrivialConditionVerdict).
+func newTrivialCheckNode(auditNode workflow.Node, cfg workflow.NodeConfig) workflow.Node {
+	return newGlobalCheckNode(
+		trivialCheckNodeName,
+		auditNode,
+		func(verdict TrivialConditionVerdict, in MedicalAuditInput) MedicalAuditResult {
+			return trivialConditionResult(verdict.AllFactors(), in.MedicalFactors)
+		},
+		cfg,
+	)
+}
+
+// newMedicationCheckNode builds the unexplained medication check from the
+// medication audit agent node (MedicalAuditInput -> MedicationVerdict).
+func newMedicationCheckNode(auditNode workflow.Node, cfg workflow.NodeConfig) workflow.Node {
+	return newGlobalCheckNode(
+		medicationCheckNodeName,
+		auditNode,
+		func(verdict MedicationVerdict, _ MedicalAuditInput) MedicalAuditResult {
+			return verdict.Result()
 		},
 		cfg,
 	)

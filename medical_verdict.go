@@ -145,6 +145,42 @@ func trivialConditionResult(
 	return newMedicalAuditResult(findings)
 }
 
+// MedicationVerdict is the output of the medication audit agent: one per medication.
+type MedicationVerdict struct {
+	Medications []MedicationAnswer `json:"medications"`
+}
+
+// MedicationAnswer is the model's answer for one medication.
+type MedicationAnswer struct {
+	Medication string `json:"medication"`
+	// Explained: a condition accounts for the medication - one the core agent
+	// detected (see medical_factors) or one the user disclosed in the chat.
+	Explained bool `json:"explained"`
+	// FollowedUp: at least one follow-up question has been asked about the medication use.
+	FollowedUp bool `json:"followed_up"`
+	// TreatsTrivialMostly: the medication is commonly (lean towards) treating trivial conditions.
+	TreatsTrivialMostly bool   `json:"treats_trivial_mostly"`
+	Reason            string `json:"reason"`
+}
+
+// Result derives the MedicalAuditResult: one global finding per medication that is
+// neither explained nor known to treat mostly trivial conditions.
+func (v MedicationVerdict) Result() MedicalAuditResult {
+	var findings []Finding
+	for _, m := range v.Medications {
+		if m.Explained || m.TreatsTrivialMostly {
+			continue
+		}
+
+		findings = append(findings, Finding{
+			ReasonType: ReasonMedicationWithoutDx,
+			Reason:     m.Medication + ": " + m.Reason,
+		})
+	}
+
+	return newMedicalAuditResult(findings)
+}
+
 // factorCode normalizes a factor as echoed by the model: the part before any colon
 // ("E11.9: type 2 diabetes" -> "e11.9"), trimmed and lowercased.
 func factorCode(factor string) string {
